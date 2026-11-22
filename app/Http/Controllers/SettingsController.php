@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\DocumentRetentionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
 class SettingsController extends Controller
@@ -30,6 +31,20 @@ class SettingsController extends Controller
                 ),
                 'official_signer_user_id'  => $settings->official_signer_user_id,
             ],
+            'staff' => User::query()
+                ->orderBy('name')
+                ->get(['id', 'name', 'email', 'role', 'department', 'position', 'status'])
+                ->map(fn (User $user) => [
+                    'id'         => $user->id,
+                    'name'       => $user->name,
+                    'email'      => $user->email,
+                    'role'       => $user->role ?: 'employee',
+                    'department' => $user->department ?: '—',
+                    'position'   => $user->position ?: '—',
+                    'status'     => $user->status ?: 'active',
+                ])
+                ->values(),
+            'roleOptions' => User::documentAccessRoles(),
             'signers' => User::query()
                 ->where('status', 'active')
                 ->whereIn('role', ['admin', 'employee'])
@@ -112,6 +127,36 @@ class SettingsController extends Controller
         ]);
 
         return back()->with('success', 'Retention periods saved.');
+    }
+
+    public function updateUserRole(Request $request, User $user)
+    {
+        $data = $request->validate([
+            'role' => ['required', Rule::in(array_keys(User::documentAccessRoles()))],
+        ]);
+
+        if ($user->id === Auth::id() && $data['role'] !== 'admin') {
+            return back()->withErrors([
+                'role' => 'You cannot remove your own administrator role.',
+            ]);
+        }
+
+        $previous = $user->role;
+        if ($previous !== $data['role']) {
+            $user->update(['role' => $data['role']]);
+
+            $label = User::documentAccessRoles()[$data['role']];
+            AuditLog::create([
+                'user_id'     => Auth::id(),
+                'action'      => 'User Role Updated',
+                'description' => Auth::user()->name." assigned {$user->name} the {$label} role.",
+                'ip_address'  => $request->ip(),
+            ]);
+        }
+
+        $label = User::documentAccessRoles()[$user->fresh()->role] ?? ucfirst((string) $user->role);
+
+        return back()->with('success', "{$user->name} is now {$label}.");
     }
 
     /**

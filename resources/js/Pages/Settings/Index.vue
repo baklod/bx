@@ -5,7 +5,7 @@
             <PageHeader
                 title="System Settings"
                 kicker="Administration"
-                subtitle="Configure office contact details, public search access, employee page permissions, and document retention."
+                subtitle="Configure office contact details, public search access, staff roles, employee page permissions, and document retention."
             />
 
             <form @submit.prevent="submit" class="space-y-6">
@@ -115,6 +115,73 @@
                     <p v-if="form.errors.employee_pages" class="mt-2 text-xs text-red-600">
                         {{ form.errors.employee_pages }}
                     </p>
+                </SectionCard>
+
+                <SectionCard
+                    title="Role Assignment"
+                    eyebrow="Staff Roles"
+                    subtitle="Assign Administrator or Employee to each account. The change is saved immediately. Administrators always have full access."
+                >
+                    <div class="overflow-hidden border border-gray-200">
+                        <table class="w-full text-left text-sm">
+                            <thead class="bg-gray-50 text-[10px] font-bold uppercase tracking-widest text-gray-500">
+                                <tr>
+                                    <th class="px-3 py-2">Name</th>
+                                    <th class="px-3 py-2">Department</th>
+                                    <th class="px-3 py-2">Status</th>
+                                    <th class="px-3 py-2">Role</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-200 bg-white">
+                                <tr v-if="staffAccounts.length === 0">
+                                    <td colspan="4" class="px-3 py-6 text-center text-sm text-gray-500">
+                                        No staff accounts yet.
+                                    </td>
+                                </tr>
+                                <tr v-for="person in staffAccounts" :key="person.id">
+                                    <td class="px-3 py-3">
+                                        <p class="font-semibold text-slate-900">{{ person.name }}</p>
+                                        <p class="text-xs text-gray-500">{{ person.email }}</p>
+                                    </td>
+                                    <td class="px-3 py-3 text-gray-700">
+                                        <p>{{ person.department }}</p>
+                                        <p class="text-xs text-gray-500">{{ person.position }}</p>
+                                    </td>
+                                    <td class="px-3 py-3">
+                                        <span
+                                            class="inline-block px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider"
+                                            :class="person.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-700'"
+                                        >
+                                            {{ person.status }}
+                                        </span>
+                                    </td>
+                                    <td class="px-3 py-3">
+                                        <select
+                                            :value="person.role"
+                                            class="soft-select"
+                                            :disabled="roleBusyId === person.id"
+                                            @change="assignRole(person, $event.target.value)"
+                                        >
+                                            <option
+                                                v-for="(label, key) in roleOptions"
+                                                :key="key"
+                                                :value="key"
+                                                :disabled="person.id === currentUserId && key !== 'admin'"
+                                            >
+                                                {{ label }}
+                                            </option>
+                                        </select>
+                                        <p v-if="person.id === currentUserId" class="mt-1 text-[11px] text-gray-500">
+                                            Your own account stays Administrator.
+                                        </p>
+                                        <p v-if="roleErrorUserId === person.id && page.props.errors?.role" class="mt-1 text-xs text-red-600">
+                                            {{ page.props.errors.role }}
+                                        </p>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </SectionCard>
 
                 <SectionCard
@@ -546,7 +613,44 @@ const props = defineProps({
     categories:         { type: Array, default: () => [] },
     signers:            { type: Array, default: () => [] },
     requestTypes:       { type: Array, default: () => [] },
+    staff:              { type: Array, default: () => [] },
+    roleOptions:        { type: Object, default: () => ({ admin: "Administrator", employee: "Employee" }) },
 });
+
+const roleBusyId = ref(null);
+const roleErrorUserId = ref(null);
+const staffAccounts = ref(props.staff.map((person) => ({ ...person })));
+
+watch(
+    () => props.staff,
+    (list) => {
+        staffAccounts.value = (list || []).map((person) => ({ ...person }));
+    },
+);
+
+function assignRole(person, role) {
+    if (!person?.id || person.role === role || roleBusyId.value) {
+        return;
+    }
+
+    const previous = person.role;
+    person.role = role;
+    roleErrorUserId.value = null;
+
+    router.put(`/settings/users/${person.id}/role`, { role }, {
+        preserveScroll: true,
+        onStart: () => {
+            roleBusyId.value = person.id;
+        },
+        onError: () => {
+            person.role = previous;
+            roleErrorUserId.value = person.id;
+        },
+        onFinish: () => {
+            roleBusyId.value = null;
+        },
+    });
+}
 
 function hydrateRequestTypes(list) {
     return (list || []).map((type) => ({
@@ -623,6 +727,7 @@ function typePayload(type) {
 }
 
 const page = usePage();
+const currentUserId = computed(() => page.props.auth?.user?.id ?? null);
 const types = ref(hydrateRequestTypes(props.requestTypes));
 const typesBusy = ref(false);
 const savingTypeId = ref(null);
