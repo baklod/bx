@@ -4,6 +4,12 @@ import { createInertiaApp, router } from '@inertiajs/vue3';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { Toaster, toast } from 'vue-sonner';
 import 'vue-sonner/style.css';
+import {
+    fetchSessionStatus,
+    signalLogout,
+    subscribeAuthSync,
+    syncAuthState,
+} from './lib/authSync';
 
 function showFlash(flash) {
     if (!flash) return;
@@ -11,13 +17,26 @@ function showFlash(flash) {
     if (flash.error) toast.error(flash.error);
 }
 
+function currentUserId(page) {
+    return page?.props?.auth?.user?.id ?? null;
+}
+
 createInertiaApp({
     title: title => `${title} - DMS`,
     resolve: name => resolvePageComponent(`./Pages/${name}.vue`, import.meta.glob('./Pages/**/*.vue')),
     setup({ el, App, props, plugin }) {
+        let knownUserId = currentUserId(props.initialPage);
+        syncAuthState(knownUserId);
+
         // Register after Inertia is initializing so the listener is bound.
         router.on('success', (event) => {
             showFlash(event.detail?.page?.props?.flash);
+
+            const nextUserId = currentUserId(event.detail?.page);
+            if (nextUserId !== knownUserId) {
+                knownUserId = nextUserId;
+                syncAuthState(nextUserId);
+            }
         });
 
         // Initial page load (full refresh / first visit with a flash).
@@ -36,6 +55,8 @@ createInertiaApp({
             const status = event.detail.response?.status;
             toast.error(httpMessages[status] || 'Something went wrong. Please try again.');
             if (status === 419) {
+                knownUserId = null;
+                signalLogout();
                 window.location.assign('/login');
             }
         });
@@ -45,6 +66,50 @@ createInertiaApp({
             toast.error('Something went wrong. Please try again.');
         });
 
+        // Keep other tabs aligned when login/logout happens elsewhere.
+        const unsubscribeAuth = subscribeAuthSync((remoteUserId) => {
+            if (!remoteUserId && knownUserId) {
+                knownUserId = null;
+                window.location.assign('/login');
+                return;
+            }
+
+            if (remoteUserId && remoteUserId !== knownUserId) {
+                window.location.reload();
+            }
+        });
+
+        async function verifySharedSession() {
+            if (!knownUserId || document.visibilityState !== 'visible') {
+                return;
+            }
+
+            try {
+                const status = await fetchSessionStatus();
+                if (!status.authenticated) {
+                    knownUserId = null;
+                    signalLogout();
+                    window.location.assign('/login');
+                    return;
+                }
+
+                if (status.userId && status.userId !== knownUserId) {
+                    window.location.reload();
+                }
+            } catch {
+                // Network errors should not force a logout.
+            }
+        }
+
+        const onVisibility = () => {
+            if (document.visibilityState === 'visible') {
+                verifySharedSession();
+            }
+        };
+
+        document.addEventListener('visibilitychange', onVisibility);
+        window.addEventListener('focus', verifySharedSession);
+
         // A page restored from the back button must be loaded again so a
         // logged-out session cannot keep showing the office portal.
         window.addEventListener('pageshow', (event) => {
@@ -52,6 +117,12 @@ createInertiaApp({
                 window.location.reload();
             }
         });
+
+        window.addEventListener('beforeunload', () => {
+            unsubscribeAuth();
+            document.removeEventListener('visibilitychange', onVisibility);
+            window.removeEventListener('focus', verifySharedSession);
+        }, { once: true });
 
         createApp({
             render: () => [

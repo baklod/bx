@@ -50,7 +50,7 @@ class AuthController extends Controller
                 'ip_address'  => $request->ip(),
             ]);
 
-            return redirect()->route('dashboard');
+            return redirect()->intended(route('dashboard'));
         }
 
         return back()->withErrors([
@@ -75,6 +75,8 @@ class AuthController extends Controller
             ]);
         }
 
+        // End every server-side session for this user so other tabs that share
+        // the browser cookie jar are logged out on their next request.
         if ($user && config('session.driver') === 'database') {
             DB::table(config('session.table', 'sessions'))
                 ->where('user_id', $user->id)

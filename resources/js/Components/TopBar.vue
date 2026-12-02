@@ -251,6 +251,7 @@ import { Link, router, usePage } from "@inertiajs/vue3";
 import { Bell, PanelLeft, PanelLeftClose, Search, X } from "@lucide/vue";
 import { useRequestNotifications } from "../composables/useRequestNotifications.js";
 import { useSidebar } from "../composables/useSidebar.js";
+import { signalLogout } from "../lib/authSync.js";
 
 const page = usePage();
 const { collapsed, toggle } = useSidebar();
@@ -294,6 +295,8 @@ function closeLogout() {
 
 function logout() {
     loggingOut.value = true;
+    // Notify other tabs immediately; the shared session cookie is cleared server-side.
+    signalLogout();
     router.post("/logout", {}, {
         onFinish: () => {
             loggingOut.value = false;

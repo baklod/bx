@@ -23,24 +23,43 @@ use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
 Route::get('/', function () {
+    $user = auth()->user();
+
+    // Opening the site in a new tab while already signed in should continue
+    // the existing session into the office portal.
+    if ($user && in_array($user->role, ['admin', 'employee'], true)) {
+        return redirect()->route('dashboard');
+    }
+
     return Inertia::render('Landing');
 })->name('landing');
 
-Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-Route::post('/login', [AuthController::class, 'login'])->name('login.store');
+Route::get('/session/check', function () {
+    $user = auth()->user();
 
-Route::get('/forgot-password', [PasswordResetController::class, 'create'])->name('password.request');
-Route::post('/forgot-password', [PasswordResetController::class, 'store'])
-    ->middleware('throttle:6,1')
-    ->name('password.email');
-Route::get('/forgot-password/verify', [PasswordResetController::class, 'verifyForm'])->name('password.otp');
-Route::post('/forgot-password/verify', [PasswordResetController::class, 'verify'])
-    ->middleware('throttle:10,1')
-    ->name('password.otp.check');
-Route::get('/forgot-password/reset', [PasswordResetController::class, 'resetForm'])->name('password.reset.form');
-Route::post('/forgot-password/reset', [PasswordResetController::class, 'reset'])
-    ->middleware('throttle:6,1')
-    ->name('password.update');
+    return response()->json([
+        'authenticated' => $user !== null,
+        'user_id' => $user?->id,
+    ]);
+})->name('session.check');
+
+Route::middleware('guest')->group(function () {
+    Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
+    Route::post('/login', [AuthController::class, 'login'])->name('login.store');
+
+    Route::get('/forgot-password', [PasswordResetController::class, 'create'])->name('password.request');
+    Route::post('/forgot-password', [PasswordResetController::class, 'store'])
+        ->middleware('throttle:6,1')
+        ->name('password.email');
+    Route::get('/forgot-password/verify', [PasswordResetController::class, 'verifyForm'])->name('password.otp');
+    Route::post('/forgot-password/verify', [PasswordResetController::class, 'verify'])
+        ->middleware('throttle:10,1')
+        ->name('password.otp.check');
+    Route::get('/forgot-password/reset', [PasswordResetController::class, 'resetForm'])->name('password.reset.form');
+    Route::post('/forgot-password/reset', [PasswordResetController::class, 'reset'])
+        ->middleware('throttle:6,1')
+        ->name('password.update');
+});
 
 Route::post('/logout', [AuthController::class, 'logout'])
     ->middleware('auth')
